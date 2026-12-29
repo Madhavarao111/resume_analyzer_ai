@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Resume report · ResumeAI{% endblock %}
 {% block content %}
-{% set current = data.job_fit_reason == 'Text checks' %}
+{% set limited = data.job_fit_reason == 'Limited coverage' %}
+{% set upgraded = limited or data.job_fit_reason == 'Detailed review' %}
+{% set current = upgraded or data.job_fit_reason == 'Text checks' %}
 <div class="workspace report">
   <div class="row report-head">
     <div>
@@ -16,18 +18,23 @@
   <section class="panel overview">
     <div class="ring" style="--score: {{ data.overall_score }}%"><strong>{{ data.overall_score }}</strong><small>out of 100</small></div>
     <div>
-      <h2>{{ 'Resume score' if current else 'Overall score' }}</h2>
+      <h2>{{ 'Resume writing score' if limited else 'Resume score' if current else 'Overall score' }}</h2>
       <p>{{ data.summary }}</p>
       {% if current %}
       <details>
         <summary>How is this calculated?</summary>
+        {% if upgraded %}
+        <p>Each scored category counts equally. Structure checks email and section headings. Experience checks for a work or project section, a year and a skill on a line with an action verb. Impact checks for an action verb and a measurable figure. Checks within each category have equal weight.</p>
+        <p>Coverage counts mentions of recognized skills, including optional ones. It requires at least three skills and at least one outside the general skills list. This score cannot predict a hiring decision.</p>
+        {% else %}
         <p>Skill coverage is the share of recognized job skills mentioned in your resume, including optional skills. Each other category has two checks worth 50 points each. Structure checks for an email and a skills or education heading. Experience checks for a work or project section and a year. Impact checks for an action verb and a metric. The score averages available categories and cannot predict hiring decisions.</p>
+        {% endif %}
       </details>
       {% elif data.job_fit_reason %}<p>{{ data.job_fit_reason }}</p>{% endif %}
     </div>
     <div class="bars">
       {% for name, value in [('Skill coverage' if current else 'Skills', data.skills_score), ('Structure' if current else 'ATS', data.ats_score), ('Experience', data.experience_score), ('Impact' if current else 'Content', data.content_score)] %}
-        {% set skip = current and loop.first and not data.keywords %}
+        {% set skip = current and loop.first and (limited or not data.keywords) %}
         <div class="row">{{ name }} <strong>{{ 'N/A' if skip else value ~ '%' }}</strong></div>
         <div class="bar"><div style="width:{{ 0 if skip else value }}%"></div></div>
       {% endfor %}
@@ -37,13 +44,16 @@
     <div class="stack">
       <section class="panel">
         <h2><span class="tile">{{ icon('target') }}</span>Skill match</h2>
+        {% if limited %}
+          <p class="signal"><strong>Limited job details</strong>Include the full responsibilities and qualifications. Compare any requirements missing here manually.</p>
+        {% endif %}
         {% if current and not data.keywords %}
           <p>Try a posting that names specific tools or skills. Some fields may fall outside our skill list.</p>
         {% else %}
           <h3>In your resume · {{ data.skills_found|length }}</h3>
           {% for skill in data.skills_found %}<span class="tag">{{ skill }}</span>{% else %}<p>No matches detected.</p>{% endfor %}
           <h3>Not detected · {{ data.skills_missing|length }}</h3>
-          {% for skill in data.skills_missing %}<span class="tag missing">{{ skill }}</span>{% else %}<p>All recognized skills were found.</p>{% endfor %}
+          {% for skill in data.skills_missing %}<span class="tag missing">{{ skill }}</span>{% else %}{% if not limited %}<p>All recognized skills were found.</p>{% endif %}{% endfor %}
           {% if not current and data.keywords %}<h3>Keywords</h3>{{ data.keywords|join(', ') }}{% endif %}
         {% endif %}
       </section>
@@ -53,18 +63,33 @@
         {% else %}<p>Check your extracted text and start with the suggestions.</p>{% endfor %}
       </section>
     </div>
+    <div class="stack">
     <section class="panel">
       <h2><span class="tile purple">{{ icon('bulb') }}</span>What to improve</h2>
-      {% for fix in data.improvements %}
+      {% for fix in data.improvements if not upgraded or fix.kind != 'draft' %}
         <article><h3>{{ loop.index }}. {{ fix.title or fix }}</h3><p>{{ fix.description }}</p></article>
       {% else %}
         <p>All checks passed. Read your top project aloud and make sure it clearly explains your role, the outcome and how it connects to this job.</p>
       {% endfor %}
     </section>
+    {% for fix in data.improvements if upgraded and fix.kind == 'draft' %}
+      <section class="panel coach-card">
+        <h2>{{ icon('target') }} {{ fix.title }}</h2>
+        <blockquote>{{ fix.description }}</blockquote>
+        <p>Adapt the verb and replace each bracket with facts from your work. If you lack a reliable number, describe the observable change.</p>
+      </section>
+    {% endfor %}
+    </div>
   </div>
   {% if data.quick_wins %}
     <section class="panel"><h2>{{ icon('spark') }} {{ 'AI coaching' if current else 'Quick wins' }}</h2>
-      {% for tip in data.quick_wins %}<p class="tip">{{ tip }}</p>{% endfor %}
+      <div class="review-tips">
+      {% for tip in data.quick_wins %}
+        {% if tip is mapping %}<div><h3>{{ tip.title }}</h3><p>{{ tip.text }}</p></div>
+        {% else %}<p class="tip">{{ tip }}</p>{% endif %}
+      {% endfor %}
+      </div>
+      {% if upgraded %}<p>Verify the suggested wording and figures before using them.</p>{% endif %}
     </section>
   {% endif %}
   {% if example %}

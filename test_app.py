@@ -41,14 +41,24 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(data["skills_found"], ["Python", "SQL"])
         self.assertEqual(data["skills_missing"], ["AWS", "PostgreSQL"])
         self.assertEqual(data["skills_score"], 50)
-        self.assertEqual(data["overall_score"], 88)
+        self.assertEqual(data["overall_score"], 79)
         self.assertIn("AWS", data["improvements"][0]["description"])
 
     def test_unknown_job_terms_do_not_penalize(self):
         data = analyze_resume(RESUME, "Looking for a violinist")
         self.assertEqual(data["keywords"], [])
-        self.assertEqual(data["overall_score"], 100)
+        self.assertEqual(data["overall_score"], 89)
         self.assertIn("excluded", data["summary"])
+
+    def test_limited_coverage_and_project_evidence(self):
+        for job in ("Agile and problem-solving", "Agile Communication Teamwork", "Python SQL"):
+            report = analyze_resume(RESUME + " " + job, job)
+            self.assertEqual(report["job_fit_reason"], "Limited coverage")
+            self.assertIn("excluded", report["summary"])
+        self.assertEqual(skills("HTML5 CSS3 NextJS Responsive Web Design"),
+                         {"HTML", "CSS", "Next.js", "Responsive Design"})
+        self.assertEqual(analyze_resume(RESUME, JOB)["experience_score"], 67)
+        self.assertEqual(analyze_resume(RESUME.replace("tool", "Python tool"), JOB)["experience_score"], 100)
 
     def test_missing_sections_have_concrete_advice(self):
         data = analyze_resume("I have worked in sales", "Sales and Excel")
@@ -74,6 +84,20 @@ class WebTests(unittest.TestCase):
     def upload(self, content, filename):
         return self.browser.post("/analyze", data={"job_description": JOB},
                                  files={"resume_file": (filename, content)})
+
+    def test_reopen_limited_report(self):
+        self.account()
+        job = "Looking for Agile and Problem Solving skills"
+        response = self.browser.post("/analyze", data={
+            "resume_text": RESUME + "\nAgile and Problem Solving", "job_description": job,
+        })
+        for page in (response, self.browser.get("/result/1")):
+            self.assertIn("2 of 2 skills", page.text)
+            self.assertIn("Resume writing score", page.text)
+            self.assertIn("Skill coverage <strong>N/A", page.text)
+            self.assertNotIn("All recognized skills were found", page.text)
+            self.assertIn("Draft a stronger bullet", page.text)
+            self.assertNotIn("using Agile", page.text)
 
     def test_public_pages(self):
         for path in ["/example", "/pricing", "/contact", "/login", "/register", "/admin/login"]:
@@ -155,7 +179,7 @@ trailer << /Root 1 0 R /Size 6 >>
             send.return_value.json.return_value = {"candidates": [{
                 "finishReason": "STOP",
                 "content": {"parts": [{"thought": True, "text": "hidden-part"},
-                                      {"text": "Try a concrete rewrite."}]}
+                                      {"text": '{"rewrite":"Try a concrete rewrite.","evidence":"Python","gap":"AWS"}'}]}
             }]}
             response = self.browser.post("/analyze", data=dict(FORM, coach="on"))
             self.assertIn(b"Try a concrete rewrite.", response.content)

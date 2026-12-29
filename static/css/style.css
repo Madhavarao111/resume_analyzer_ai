@@ -134,6 +134,13 @@ summary { font-weight: 600; color: var(--blue); cursor: pointer; }
 .bar:not(:last-child) { margin-bottom: 12px; }
 .bar div { height: 7px; background: var(--blue); border-radius: inherit; }
 .report h2 { margin-bottom: 14px; }
+.report .signal { background: #fff6df; color: #784919; padding: 14px; border-radius: 12px; }
+.signal strong { display: block; margin-bottom: 4px; }
+.coach-card blockquote { margin: 14px 0; padding: 14px 16px; border-left: 3px solid #315aff; background: #f1f5ff; line-height: 1.6; }
+.review-tips { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 16px; margin-bottom: 16px; overflow-wrap: anywhere; }
+.review-tips > div { padding: 16px; border-radius: 12px; background: #f5f4ff; }
+.report .review-tips h3 { margin-top: 0; }
+.report article, .coach-card, .review-tips > div { break-inside: avoid; }
 .report h3 { margin: 18px 0 6px; }
 .tag { display: inline-block; font-size: 14px; font-weight: 500; padding: 5px 12px; border-radius: 8px; color: var(--green); background: #e0f9ef; margin: 5px 3px 0 0; }
 .missing { color: #974003; background: #fff2e0; }

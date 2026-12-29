@@ -5,6 +5,13 @@ import re
 
 # Add a canonical name here and any alternate spellings in ALIASES.
 SKILLS = [
+    "Web Development", "Responsive Design", "Accessibility", "Bootstrap", "Tailwind CSS",
+    "Next.js", "jQuery", "Redux", "Sass", "WordPress", "GraphQL",
+    "Debugging", "Code Review", "Integration Testing", "Selenium", "Jest", "SDLC",
+    "Data Structures", "Algorithms", "OOP", "System Design", "Version Control",
+    "Data Cleaning", "Data Modeling", "Business Analysis", "Risk Management",
+    "Stakeholder Management", "Market Research", "Lead Generation", "Technical Support",
+    "Documentation", "Collaboration", "Adaptability", "Critical Thinking", "Attention to Detail",
     "Python", "Java", "JavaScript", "TypeScript", "C++", "C#", ".NET", "HTML",
     "CSS", "React", "Angular", "Vue", "Node.js", "Express", "Flask", "Django",
     "FastAPI", "Spring Boot", "PHP", "Ruby", "Kotlin", "Swift", "Rust", "Golang",
@@ -24,6 +31,12 @@ SKILLS = [
     "Patient Care", "CPR", "First Aid", "Lesson Planning", "Classroom Management",
 ]
 ALIASES = {
+    "HTML": ["HTML5"], "CSS": ["CSS3"], "Next.js": ["NextJS"],
+    "Tailwind CSS": ["TailwindCSS", "Tailwind"], "Express": ["Express.js", "ExpressJS"],
+    "Responsive Design": ["Responsive Web Design", "Responsive Websites"],
+    "Accessibility": ["WCAG"], "Code Review": ["Code Reviews"],
+    "SDLC": ["Software Development Life Cycle", "Software Development Lifecycle"],
+    "OOP": ["Object Oriented Programming", "Object-Oriented Programming"],
     "React": ["React.js", "ReactJS"], "Node.js": ["NodeJS", "Node JS"],
     "REST API": ["REST APIs", "RESTful API", "RESTful APIs"],
     "AWS": ["Amazon Web Services"], "PostgreSQL": ["Postgres"],
@@ -47,6 +60,14 @@ def skills(text):
     if re.search(r"(?<![\w.])js\b", text.replace("node js", "node.js")):
         found.add("JavaScript")
     return found
+
+
+GENERAL = {"Agile", "Communication", "Leadership", "Teamwork", "Problem Solving",
+           "Time Management", "Collaboration", "Adaptability", "Critical Thinking", "Attention to Detail"}
+ACTION = re.compile(
+    r"\b(built|created|developed|managed|led|designed|increased|reduced|improved|delivered|"
+    r"implemented|automated|launched|coordinated|trained|analyzed|organized|supported|taught|"
+    r"resolved|optimized|maintained|tested|deployed|integrated|refactored|saved|mentored)\b", re.I)
 
 
 def analyze_resume(resume, job):
@@ -89,16 +110,23 @@ def analyze_resume(resume, job):
         r"\b(?:19|20)\d{2}\b", "The text includes a calendar year.",
         "Include dates", "Add month and year ranges to roles and projects so readers can follow your timeline."
     )
-    example = f" using {found[0]}" if found else ""
+    actions = [line for line in resume.splitlines() if ACTION.search(line)]
+    applied = skills(" ".join(actions)) & present if actions else set()
+    if applied:
+        strengths.append("Named alongside an action verb: " + ", ".join(sorted(applied)[:5]) + ".")
+    else:
+        improvements.append({"title": "Connect a skill to a task",
+                             "description": "Name the tool or method in the same bullet as the work you did with it."})
+    experience = round((experience + 50 * bool(applied)) * 2 / 3)
+    example = next((s for s in found if s not in GENERAL), "")
     content = check(
-        r"(?<!\w)\d[\d,.]*\+?\s*(%|users\b|hours\b|clients\b|customers\b|requests\b|days\b|people\b|students\b|patients\b)",
+        r"(?<!\w)\d[\d,.]*\+?\s*(%|ms\b|(?:seconds|minutes|records|transactions|tickets|pages|users|hours|clients|customers|requests|days|people|students|patients)\b)",
         "The text includes a percentage or a measure of scale.",
         "Quantify a result",
-        f"Pick a task{example} and show what changed. Try “Reduced [task] from [before] to [after]” using verified figures."
+        "Show what changed. Use verified figures for time saved, people served or work completed."
     )
     content += check(
-        r"\b(built|created|developed|managed|led|designed|increased|reduced|improved|delivered|"
-        r"implemented|automated|launched|coordinated|trained|analyzed|organized|supported|taught|resolved)\b",
+        ACTION.pattern,
         "Your wording includes action verbs.",
         "Start with your contribution",
         "Replace “Responsible for…” with an action, such as “Managed [process] for [team]”."
@@ -106,12 +134,21 @@ def analyze_resume(resume, job):
 
     scores = [structure, experience, content]
     coverage = 0
+    limited = len(required) < 3 or required <= GENERAL
     if required:
         coverage = round(100 * len(found) / len(required))
-        scores.append(coverage)
         summary = f"Your resume mentions {len(found)} of {len(required)} skills recognized in the job description."
     else:
-        summary = "No skills from our list were recognized in this job description. Skill coverage is excluded from the score."
+        summary = "No skills from our list were recognized in this job description."
+    if limited:
+        summary += " Too few specific requirements were detected. Skill coverage is excluded from this score."
+        coverage = 0
+    else:
+        scores.append(coverage)
+
+    tool = example or "[tool or method]"
+    improvements.append({"kind": "draft", "title": "Draft a stronger bullet",
+                         "description": f"Built [deliverable] using {tool} for [audience], improving [outcome] by [verified amount]."})
 
     # Preserve the existing SQLite report fields for older accounts.
     return {
@@ -127,5 +164,5 @@ def analyze_resume(resume, job):
         "strengths": strengths,
         "improvements": improvements,
         "quick_wins": [],
-        "job_fit_reason": "Text checks",
+        "job_fit_reason": "Limited coverage" if limited else "Detailed review",
     }

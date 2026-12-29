@@ -132,7 +132,7 @@ def analyze(request: Request, job_description: str = Form(""), resume_text: str 
         data["summary"] += " Gemini is not configured. Your local checks are complete."
     elif coach:
         try:
-            data["quick_wins"] = [gemini.coaching(resume, job)]
+            data["quick_wins"] = gemini.coaching(resume, job)
         except (httpx.HTTPError, ValueError, TypeError, AttributeError):
             data["summary"] += " Gemini coaching was unavailable. Your local checks are complete."
 
