@@ -4,7 +4,7 @@
 <div class="workspace">
   <div class="intro">
     <h1>Resume <span>Analyzer</span></h1>
-    <p>Match your resume to a job description and get personalized feedback.</p>
+    <p>Check job keywords, find gaps and see which resume sections to edit.</p>
   </div>
 
   {% if limit_reached %}
@@ -49,6 +49,11 @@
           </div>
         </section>
       </div>
+      <details class="extra-terms" {% if extra_keywords %}open{% endif %}>
+        <summary>Check additional job keywords (optional)</summary>
+        <label for="extra">Add up to 10 short terms from the posting, separated by commas. These are saved in your report.</label>
+        <input id="extra" name="extra_keywords" maxlength="500" value="{{ extra_keywords or '' }}" placeholder="e.g. Looker, ServiceNow, release planning">
+      </details>
       {% if ai %}
         <label class="opt-in"><input type="checkbox" name="coach"> Share resume and job text with Google Gemini for AI coaching</label>
       {% endif %}

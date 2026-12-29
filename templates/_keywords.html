@@ -1,0 +1,35 @@
+{% set rows = data.review.rows %}
+<section class="panel keyword-panel" aria-labelledby="keyword-title">
+  <h2 id="keyword-title"><span class="tile">{{ icon('target') }}</span>Job keyword analysis</h2>
+  {% if limited %}
+    <p class="signal"><strong>Limited job details</strong>Paste the full responsibilities and qualifications. Add specialized terms with the extra keywords field.</p>
+  {% endif %}
+  {% if rows %}
+    <p>Matched {{ data.skills_found|length }} of {{ rows|length }}. Line numbers refer to extracted text and may differ from the original layout.</p>
+    <div class="filters" role="group" aria-label="Show job keywords" hidden>
+      {% for key, label in [('all', 'All'), ('missing', 'Missing'), ('mentioned', 'Mention only'), ('shown', 'Shown in work')] %}
+        {% set count = rows|length if key == 'all' else rows|selectattr('status', 'equalto', key)|list|length %}
+        <button type="button" data-filter="{{ key }}" aria-pressed="{{ 'true' if key == 'all' else 'false' }}" {% if not count %}disabled{% endif %}>{{ label }} <b>{{ count }}</b></button>
+      {% endfor %}
+    </div>
+    <div class="keyword-grid keyword-head" aria-hidden="true">
+      <span>Job keyword</span><span>Resume evidence</span><span>What to do</span>
+    </div>
+    <ul class="keyword-list">
+      {% for row in rows %}
+        <li class="keyword-grid" data-status="{{ row.status }}">
+          <div><strong>{{ row.name }}</strong><small>{{ row.priority }} · Job line {{ row.job_line }}</small></div>
+          <div>
+            <span class="tag {{ row.status }}">{{ {'missing':'Missing', 'mentioned':'Mention only', 'shown':'Shown in work'}[row.status] }}</span>
+            {% if row.matched %}
+              <small>{% if row.matched != row.name %}{{ row.matched }} · {% endif %}{{ row.section }} · line {{ row.line }}</small>
+            {% endif %}
+          </div>
+          <p>{{ row.advice }}</p>
+        </li>
+      {% endfor %}
+    </ul>
+    <p class="keyword-note">Only add a skill if you’ve used it. Repeating the same keyword earns no extra credit.</p>
+    <script src="/static/report.js" defer></script>
+  {% endif %}
+</section>

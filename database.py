@@ -116,6 +116,10 @@ def report(user_id, report_id):
     if data:
         for field in LIST_FIELDS:
             data[field] = json.loads(data[field] or "[]")
+        # Legacy reports stored a plain list. Keep that API field stable.
+        if isinstance(data["keywords"], dict):
+            data["review"] = data["keywords"]["review"]
+            data["keywords"] = data["keywords"]["terms"]
     return data
 
 
@@ -131,6 +135,8 @@ def save_report(user, data):
         record = dict(data, user_id=user["id"])
         for field in LIST_FIELDS:
             record[field] = json.dumps(data[field])
+        if "review" in data:
+            record["keywords"] = json.dumps({"terms": data["keywords"], "review": data["review"]})
         cursor = db.execute("""
             INSERT INTO analyses (
                 user_id, filename, overall_score, ats_score, skills_score, experience_score,

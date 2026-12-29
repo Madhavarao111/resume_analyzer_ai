@@ -41,8 +41,47 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(data["skills_found"], ["Python", "SQL"])
         self.assertEqual(data["skills_missing"], ["AWS", "PostgreSQL"])
         self.assertEqual(data["skills_score"], 50)
-        self.assertEqual(data["overall_score"], 79)
+        # Two mentions at 60% and two missing at 0% give 30% job evidence.
+        self.assertEqual(data["review"]["evidence"], 30)
+        self.assertEqual(data["overall_score"], 58)
         self.assertIn("AWS", data["improvements"][0]["description"])
+
+    def test_priority_aliases_and_alternatives(self):
+        job = "Required skills\nPython or Java\nSQL\nPreferred qualifications\nAWS\nResponsibilities\nGit"
+        resume = "Skills: SQL\nProjects 2024\nBuilt a Java service on Amazon Web Services."
+        data = analyze_resume(resume, job)
+        rows = {r["name"]: r for r in data["review"]["rows"]}
+        self.assertEqual(rows["Java or Python"]["matched"], "Java")
+        self.assertEqual(rows["Java or Python"]["priority"], "Required")
+        self.assertEqual(rows["AWS"]["priority"], "Preferred")
+        self.assertEqual(rows["Git"]["priority"], "Listed")
+        self.assertEqual(data["skills_missing"], ["Git"])
+        self.assertEqual(data["skills_score"], 75)
+        self.assertEqual(data["review"]["evidence"], round((300 + 180 + 100) / 9))
+        self.assertEqual(rows["SQL"]["section"], "Skills")
+        self.assertEqual(rows["AWS"]["line"], 3)
+
+    def test_repetition_is_not_work_evidence(self):
+        baseline = analyze_resume(RESUME, JOB)
+        repeated = analyze_resume(RESUME.replace("Python", "Python Python Python"), JOB)
+        self.assertEqual(baseline["overall_score"], repeated["overall_score"])
+        applied = analyze_resume(RESUME.replace("tool", "Python tool"), JOB)
+        self.assertEqual(applied["review"]["evidence"], 40)
+        row = next(r for r in applied["review"]["rows"] if r["name"] == "Python")
+        self.assertEqual((row["status"], row["line"], row["section"]), ("shown", 5, "Projects"))
+
+    def test_extracted_text_and_custom_terms(self):
+        resume = "python@example.org\nEducation\n2024 · 98%\nExperience\nBuilt dashboards with Looker."
+        job = "Python required, Looker preferred.\n3+ years of experience\nBachelor's degree\nC#"
+        data = analyze_resume(resume, job, "Looker")
+        self.assertEqual(data["skills_found"], ["Looker"])
+        self.assertEqual(data["skills_missing"], ["C#", "Python"])
+        self.assertEqual(data["content_score"], 50)
+        self.assertEqual(data["experience_score"], 67)
+        self.assertEqual([m["line"] for m in data["review"]["manual"]], [2, 3])
+        self.assertNotIn("example.org", json.dumps(data))
+        with self.assertRaises(ValueError):
+            analyze_resume(resume, job, "unrelated")
 
     def test_unknown_job_terms_do_not_penalize(self):
         data = analyze_resume(RESUME, "Looking for a violinist")
@@ -98,6 +137,25 @@ class WebTests(unittest.TestCase):
             self.assertNotIn("All recognized skills were found", page.text)
             self.assertIn("Draft a stronger bullet", page.text)
             self.assertNotIn("using Agile", page.text)
+
+    def test_saved_review_and_legacy_report(self):
+        self.account()
+        form = dict(FORM, extra_keywords="Looker")
+        self.assertEqual(self.browser.post("/api/analyze", data=form).status_code, 400)
+        form["job_description"] += " and Looker"
+        data = self.browser.post("/api/analyze", data=form).json()
+        saved = self.browser.get("/api/reports/1").json()
+        self.assertEqual(saved["review"], data["review"])
+        self.assertIn("Looker", saved["keywords"])
+        page = self.browser.get("/result/1").text
+        self.assertIn("Job keyword analysis", page)
+        self.assertIn("Skills · line 3", page)
+        self.assertIn("Looker", page)
+        with db.connect() as conn:
+            conn.execute("UPDATE analyses SET keywords=? WHERE id=1", (json.dumps(saved["keywords"]),))
+        old = self.browser.get("/result/1").text
+        self.assertIn("Skill match", old)
+        self.assertNotIn("Job keyword analysis", old)
 
     def test_public_pages(self):
         for path in ["/example", "/pricing", "/contact", "/login", "/register", "/admin/login"]:

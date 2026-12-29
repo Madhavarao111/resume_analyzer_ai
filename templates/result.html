@@ -18,12 +18,22 @@
   <section class="panel overview">
     <div class="ring" style="--score: {{ data.overall_score }}%"><strong>{{ data.overall_score }}</strong><small>out of 100</small></div>
     <div>
-      <h2>{{ 'Resume writing score' if limited else 'Resume score' if current else 'Overall score' }}</h2>
+      <h2>{{ 'Resume writing score' if limited else 'ATS-style score' if data.review else 'Resume score' if current else 'Overall score' }}</h2>
       <p>{{ data.summary }}</p>
+      {% if data.review %}<small>ResumeAI estimate only. Employer screening rules vary.</small>{% endif %}
       {% if current %}
       <details>
         <summary>How is this calculated?</summary>
-        {% if upgraded %}
+        {% if data.review %}
+          {% if limited %}
+          <p>The score averages structure, experience and impact. Job scoring requires three distinct recognized requirements, including one outside our general skills list.</p>
+          {% else %}
+          <p>Job evidence contributes 50%, experience 20%, structure 15% and impact 15%. Skill coverage is a separate count of mentions.</p>
+          <p>Required terms have weight 3, listed terms 2 and preferred terms 1. A term with an action verb in the same Experience or Projects statement earns full credit. Other mentions earn 60%, missing terms 0%. An explicit choice such as Python or Java counts once.</p>
+          {% endif %}
+          <p>Structure checks email and Skills or Education headings. Experience checks for a work or project heading, a year in that section and a skill used with an action verb there. Impact checks for an action and a measurable figure alongside an action. Checks within each category count equally.</p>
+          <p>These English text checks use a vocabulary, aliases and any extra terms you supply. Review the original posting for ambiguous priorities, qualifications and unrecognized wording.</p>
+        {% elif upgraded %}
         <p>Each scored category counts equally. Structure checks email and section headings. Experience checks for a work or project section, a year and a skill on a line with an action verb. Impact checks for an action verb and a measurable figure. Checks within each category have equal weight.</p>
         <p>Coverage counts mentions of recognized skills, including optional ones. It requires at least three skills and at least one outside the general skills list. This score cannot predict a hiring decision.</p>
         {% else %}
@@ -33,6 +43,10 @@
       {% elif data.job_fit_reason %}<p>{{ data.job_fit_reason }}</p>{% endif %}
     </div>
     <div class="bars">
+      {% if data.review and not limited %}
+        <div class="row">Job evidence <strong>{{ data.review.evidence }}%</strong></div>
+        <div class="bar"><div style="width:{{ data.review.evidence }}%"></div></div>
+      {% endif %}
       {% for name, value in [('Skill coverage' if current else 'Skills', data.skills_score), ('Structure' if current else 'ATS', data.ats_score), ('Experience', data.experience_score), ('Impact' if current else 'Content', data.content_score)] %}
         {% set skip = current and loop.first and (limited or not data.keywords) %}
         <div class="row">{{ name }} <strong>{{ 'N/A' if skip else value ~ '%' }}</strong></div>
@@ -40,8 +54,10 @@
       {% endfor %}
     </div>
   </section>
+  {% if data.review %}{% include "_keywords.html" %}{% endif %}
   <div class="columns">
     <div class="stack">
+      {% if not data.review %}
       <section class="panel">
         <h2><span class="tile">{{ icon('target') }}</span>Skill match</h2>
         {% if limited %}
@@ -57,6 +73,15 @@
           {% if not current and data.keywords %}<h3>Keywords</h3>{{ data.keywords|join(', ') }}{% endif %}
         {% endif %}
       </section>
+      {% elif data.review.manual %}
+      <section class="panel">
+        <h2><span class="tile">{{ icon('list') }}</span>Verify against the posting</h2>
+        <p>These requirements need your judgment and do not affect the score.</p>
+        {% for item in data.review.manual %}
+          <article><h3>{{ item.label }} · Job line {{ item.line }}</h3><p>{{ item.advice }}</p></article>
+        {% endfor %}
+      </section>
+      {% endif %}
       <section class="panel">
         <h2><span class="tile mint">{{ icon('check') }}</span>What’s working</h2>
         {% for strength in data.strengths %}<p class="strength">{{ icon('check', 18) }} {{ strength }}</p>
@@ -67,7 +92,7 @@
     <section class="panel">
       <h2><span class="tile purple">{{ icon('bulb') }}</span>What to improve</h2>
       {% for fix in data.improvements if not upgraded or fix.kind != 'draft' %}
-        <article><h3>{{ loop.index }}. {{ fix.title or fix }}</h3><p>{{ fix.description }}</p></article>
+        <article>{% if fix.section %}<span class="edit-location">{{ fix.section }}</span>{% endif %}<h3>{{ loop.index }}. {{ fix.title or fix }}</h3><p>{{ fix.description }}</p></article>
       {% else %}
         <p>All checks passed. Read your top project aloud and make sure it clearly explains your role, the outcome and how it connects to this job.</p>
       {% endfor %}
@@ -76,7 +101,7 @@
       <section class="panel coach-card">
         <h2>{{ icon('target') }} {{ fix.title }}</h2>
         <blockquote>{{ fix.description }}</blockquote>
-        <p>Adapt the verb and replace each bracket with facts from your work. If you lack a reliable number, describe the observable change.</p>
+        <p>Use this under Experience or Projects only if it reflects your work. Replace brackets with facts. If you lack a reliable number, describe the observable change.</p>
       </section>
     {% endfor %}
     </div>

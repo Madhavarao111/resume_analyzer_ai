@@ -79,8 +79,11 @@ def health():
 
 @app.get("/example", include_in_schema=False)
 def example(request: Request):
-    resume = "Skills: Python, SQL, Flask\nProjects 2025\nBuilt a reporting service for 300 users."
-    job = "Backend developer with Python, Flask, SQL, Docker and AWS."
+    resume = ("Sam Example\nsam@example.org\nSkills: Python, SQL, Flask, Git\nProjects 2025\n"
+              "Built a reporting service in Python and Flask for 300 users.\nAutomated weekly exports.")
+    job = ("Backend developer\nRequired: Python, SQL, Flask and Docker.\n"
+           "Responsibilities: Build REST APIs and use Git.\nPreferred: AWS or Azure.\n"
+           "A bachelor's degree or equivalent experience is welcome.")
     data = analyze_resume(resume, job)
     data["filename"] = "Backend developer"
     return render(request, "result.html", data=data, example=True, resume=resume, job=job)
@@ -101,6 +104,7 @@ def analyzer_page(request: Request, user=Depends(require_user)):
 @app.post("/api/analyze")
 @app.post("/analyze", include_in_schema=False)
 def analyze(request: Request, job_description: str = Form(""), resume_text: str = Form(""),
+            extra_keywords: str = Form(""),
             resume_file: UploadFile | None = File(None), coach: bool = Form(False),
             user=Depends(require_user)):
     """Sign in first. Each successful analysis saves a report to your account."""
@@ -120,13 +124,15 @@ def analyze(request: Request, job_description: str = Form(""), resume_text: str 
         resume = read_resume(resume_file) if resume_file else pasted
         if len(resume) > 60000 or len(resume.split()) < 5:
             raise ValueError("Enter at least five words and at most 60,000 characters of resume text.")
+        if len(extra_keywords) > 500:
+            raise ValueError("Keep extra keywords under 500 characters.")
+        data = analyze_resume(resume, job, extra_keywords)
     except ValueError as exc:
         if api:
             raise HTTPException(400, str(exc)) from exc
         return render(request, "analyze.html", 400, error=str(exc), ai=bool(gemini.API_KEY),
-                      resume_text=pasted[:60000], job_description=job[:15000])
+                      resume_text=pasted[:60000], job_description=job[:15000], extra_keywords=extra_keywords[:500])
 
-    data = analyze_resume(resume, job)
     data["filename"] = secure_filename(resume_file.filename) if resume_file else "Pasted resume"
     if coach and not gemini.API_KEY:
         data["summary"] += " Gemini is not configured. Your local checks are complete."

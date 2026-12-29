@@ -35,7 +35,7 @@ Run the tests with `.\venv\Scripts\python.exe -m unittest -v`. They use a tempor
 - [admin.py](admin.py) manages users and displays saved reports and messages.
 - [payments.py](payments.py) creates orders, verifies captured payments and processes signed notifications. [payment.js](static/payment.js) opens Razorpay Checkout and lets a customer retry verification.
 - [uploads.py](uploads.py) reads PDF, DOCX and UTF-8 TXT files up to 5 MB. PDFs must have selectable text and no more than 20 pages. The app keeps no permanent copy of the upload. The web server can use temporary files during processing.
-- [analyzer.py](analyzer.py) contains the skill list, aliases, scoring checks and scoring suggestions. [gemini.py](gemini.py) handles the optional Google Gemini request. Extend the list and update [test_app.py](test_app.py) when adding more roles.
+- [matching.py](matching.py) identifies keywords, priorities and evidence locations. [analyzer.py](analyzer.py) scores the checks and suggests edits. [gemini.py](gemini.py) handles optional coaching. Update [test_app.py](test_app.py) when adding roles.
 - [templates](templates) contains the Jinja pages. [style.css](static/css/style.css) handles responsive layouts. [analyze.js](static/analyze.js) controls file drops, paste mode, the sample job and counters.
 
 Sign in to analyze a resume. The sample report is public. The History page lists your saved reports and confirmed payments. Free accounts can save three reports per UTC day. Pro accounts have no daily limit. Saved reports include the filename, scores, matched and missing skills, feedback and any requested coaching. Coaching may contain resume excerpts. Resume and job text are not stored as separate fields.
@@ -48,7 +48,9 @@ The [dashboard](http://127.0.0.1:5000/admin) displays account and report counts,
 
 ### Reading the score
 
-The score is the rounded average of the available categories. Skill coverage measures the fraction of recognized job skills mentioned in the resume. If the job contains no recognized skills, that category is left out. Structure, experience and impact each have two checks worth 50 points apiece. The report explains them and shows what to edit. The checks use English text patterns and cannot assess proficiency, visually inspect formatting or predict an employer’s decision. Earlier AI reports keep their original scores.
+New reports show raw keyword coverage separately from the weighted score. Recognized required, listed and preferred terms have weights of 3, 2 and 1. A term paired with an action verb in an Experience or Projects statement earns full credit, another mention earns 60% and a missing term earns zero. Repetition earns no bonus. An explicit choice like Python or Java counts once. Add up to ten comma-separated phrases from the posting with the optional extra keywords field (API form field `extra_keywords`). Reports save these terms and section and line references.
+
+The overall score combines job evidence (50%), experience (20%), structure (15%) and impact (15%). When fewer than three requirements are recognized or all are general skills, only the average of the three writing categories is shown. These English text checks cannot verify proficiency, inspect visual layout or predict a hiring decision. Line references use extracted text, so wrapping and tables can affect the numbering. Older reports retain their original scores and format.
 
 ## Try the API
 
