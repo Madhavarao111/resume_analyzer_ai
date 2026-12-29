@@ -1,0 +1,8 @@
+.env*
+*.db*
+*.zip
+venv/
+venv-cache/
+build-windows/
+uploads/
+__pycache__/

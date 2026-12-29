@@ -1,62 +1,70 @@
 {% extends "base.html" %}
-{% block title %}Analyze Resume – ResumeAI Pro{% endblock %}
+{% block title %}Resume Analyzer · ResumeAI{% endblock %}
 {% block content %}
-<div class="container analyze-container">
-  <div class="page-header">
-    <h1>📄 Analyze Your Resume</h1>
-    <p class="text-muted">Upload resume + paste job description — AI does the rest</p>
+<div class="workspace">
+  <div class="intro">
+    <h1>Resume <span>Analyzer</span></h1>
+    <p>Match your resume to a job description and get personalized feedback.</p>
   </div>
 
   {% if limit_reached %}
-  <div class="limit-reached-box">
-    <div class="lr-icon">⚠️</div>
-    <h2>Daily Limit Reached</h2>
-    <p>You've used all {{ free_limit }} free analyses for today. Upgrade to Pro for unlimited analyses!</p>
-    <div style="display:flex;gap:12px;justify-content:center;margin-top:20px">
-      <a href="/upgrade" class="btn btn-gold btn-lg">⭐ Upgrade to Pro →</a>
-      <a href="/dashboard" class="btn btn-outline">Back to Dashboard</a>
-    </div>
-  </div>
+    <section class="panel empty">
+      <h2>You’ve used your {{ free_limit }} free reports today</h2>
+      <p>Open your <a href="/history">saved reports</a> or upgrade for unlimited reports.</p>
+      <a class="btn btn-primary" href="/upgrade">View upgrade</a>
+    </section>
   {% else %}
-  {% if error %}<div class="alert alert-error">⚠ {{ error }}</div>{% endif %}
-  <form method="POST" action="/analyze" enctype="multipart/form-data" class="analyze-form">
-    <div class="form-grid">
-      <div class="form-section">
-        <div class="panel-card">
-          <h2 class="panel-title">📄 Your Resume</h2>
-          <div class="upload-box">
-            <div class="ub-icon">☁️</div>
-            <p class="ub-title">Upload your resume</p>
-            <p class="ub-sub">PDF, DOCX or TXT · Max 5MB</p>
-            <input type="file" name="resume_file" id="resume_file" accept=".pdf,.docx,.txt" class="file-input"/>
-            <label for="resume_file" class="btn btn-outline">Browse File</label>
+    <form id="analyzer" method="post" action="/analyze" enctype="multipart/form-data">
+      <div id="error" class="alert alert-error" role="alert" {% if not error %}hidden{% endif %}>{{ error or '' }}</div>
+      <div class="columns">
+        <section class="panel">
+          <div class="panel-heading">
+            <h2><span class="tile">{{ icon('file', 21) }}</span>Your resume</h2>
+            <button type="button" class="link" id="switch-mode">
+              <span id="paste-label">{{ icon('paste', 16) }} Paste text</span>
+              <span id="upload-label" hidden>{{ icon('upload', 16) }} Upload file</span>
+            </button>
           </div>
-          <div class="or-divider"><span>or paste text below</span></div>
-          <div class="form-group">
-            <label>Resume Text</label>
-            <textarea name="resume_text" rows="12" placeholder="Paste your full resume text here..."></textarea>
+          <div id="drop" class="drop">
+            <img src="/static/folder.svg" alt="" width="130" height="95">
+            <strong id="file-name" aria-live="polite">Drag &amp; drop your resume here</strong>
+            <small>PDF, DOCX or TXT · Max 5 MB</small>
+            <label class="btn browse">{{ icon('upload', 17) }} <span id="browse-label">Browse files</span>
+              <input type="file" name="resume_file" id="file" accept=".pdf,.docx,.txt">
+            </label>
           </div>
-        </div>
-      </div>
-      <div class="form-section">
-        <div class="panel-card">
-          <h2 class="panel-title">💼 Job Description</h2>
-          <div class="form-group" style="height:100%">
-            <label>Paste Job Description</label>
-            <textarea name="job_description" rows="20" placeholder="Paste the full job description here..."></textarea>
+          <div class="editor" hidden id="resume-editor">
+            <textarea name="resume_text" aria-label="Resume text" id="resume" disabled maxlength="60000" placeholder="Paste your resume text here…">{{ resume_text or '' }}</textarea>
+            <small><span id="resume-count">0</span> / 60,000</small>
           </div>
-        </div>
+        </section>
+        <section class="panel">
+          <div class="panel-heading">
+            <h2><span class="tile purple">{{ icon('case', 22) }}</span><label for="job">Job description</label></h2>
+            <button type="button" class="link" id="sample">{{ icon('spark', 16) }} Use sample</button>
+          </div>
+          <div class="editor">
+            <textarea name="job_description" id="job" required maxlength="15000" placeholder="Paste the job description here…">{{ job_description or '' }}</textarea>
+            <small><span id="job-count">0</span> / 15,000</small>
+          </div>
+        </section>
       </div>
-    </div>
-    <div class="submit-section">
-      <div class="submit-info">
-        <span>🤖 Powered by Llama 3.3 AI</span><span>·</span>
-        <span>⏱ Takes 10–15 seconds</span><span>·</span>
-        <span>💾 Results saved automatically</span>
-      </div>
-      <button type="submit" class="btn btn-primary btn-lg btn-analyze">🤖 Analyze My Resume</button>
-    </div>
-  </form>
+      {% if ai %}
+        <label class="opt-in"><input type="checkbox" name="coach"> Share resume and job text with Google Gemini for AI coaching</label>
+      {% endif %}
+      <button type="submit" class="btn btn-primary analyze">{{ icon('spark', 22) }} <span>Analyze resume</span> {{ icon('arrow', 21) }}</button>
+      <p class="privacy">{{ icon('shield', 17) }}
+        Your report is saved to your history. The original file is discarded.
+      </p>
+      <noscript>Enable JavaScript to paste a resume or use the sample job. File uploads still work.</noscript>
+    </form>
+    <script src="/static/analyze.js" defer></script>
   {% endif %}
+
+  <section class="benefits" aria-label="Report features">
+    <div><span class="tile">{{ icon('target', 24) }}</span><div><h3>Resume score</h3><p>See how your resume stacks up.</p></div></div>
+    <div><span class="tile mint">{{ icon('list', 24) }}</span><div><h3>Skill gaps</h3><p>Find missing skills for the role.</p></div></div>
+    <div><span class="tile purple">{{ icon('bulb', 24) }}</span><div><h3>Actionable tips</h3><p>Know exactly what to improve.</p></div></div>
+  </section>
 </div>
 {% endblock %}

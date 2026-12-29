@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}
 {% block title %}Users – Admin{% endblock %}
 {% block content %}
-<div class="admin-header"><h1>👥 All Users</h1><p class="text-muted">{{ users|length }} total users</p></div>
+<div class="admin-header"><h1>Users</h1><p class="text-muted">{{ users|length }} total users</p></div>
 <div class="admin-card">
   <table class="admin-table">
     <thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Plan</th><th>Status</th><th>Joined</th><th>Actions</th></tr></thead>
@@ -17,18 +17,21 @@
         <td>
           <div class="action-btns">
             <form method="POST" action="/admin/user/{{ u.id }}/toggle" style="display:inline">
+              <input type="hidden" name="csrf" value="{{ session.csrf }}">
               <button type="submit" class="btn-action btn-{{ 'warn' if u.is_active else 'success' }}">{{ 'Deactivate' if u.is_active else 'Activate' }}</button>
             </form>
             <form method="POST" action="/admin/user/{{ u.id }}/upgrade" style="display:inline">
+              <input type="hidden" name="csrf" value="{{ session.csrf }}">
               <button type="submit" class="btn-action btn-purple">{{ 'Remove Pro' if u.plan == 'pro' else 'Make Pro' }}</button>
             </form>
             <form method="POST" action="/admin/user/{{ u.id }}/delete" style="display:inline" onsubmit="return confirm('Delete this user and all their data?')">
+              <input type="hidden" name="csrf" value="{{ session.csrf }}">
               <button type="submit" class="btn-action btn-danger">Delete</button>
             </form>
           </div>
         </td>
       </tr>
-      {% endfor %}
+      {% else %}<tr><td colspan="7">No registered users yet.</td></tr>{% endfor %}
     </tbody>
   </table>
 </div>

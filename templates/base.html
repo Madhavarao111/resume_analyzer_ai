@@ -1,45 +1,53 @@
-<!DOCTYPE html>
+{% macro icon(name, size=20) -%}
+<svg width="{{ size }}" height="{{ size }}" aria-hidden="true" class="icon"><use href="{{ url_for('static', path='icons.svg') }}#{{ name }}"/></svg>
+{%- endmacro %}
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>{% block title %}ResumeAI Pro{% endblock %}</title>
-<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet"/>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}"/>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}ResumeAI{% endblock %}</title>
+  <link rel="icon" href="{{ url_for('static', path='mark.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
 </head>
 <body>
-<nav class="navbar">
-  <a href="/" class="brand">🧠 Resume<span class="accent">AI</span> <span class="pro-badge">PRO</span></a>
-  <div class="nav-links">
-    {% if session.is_admin %}
-      <a href="/admin" class="nav-link">Admin</a>
-      <a href="/logout" class="btn btn-outline">Logout</a>
-    {% elif session.user_id %}
-      <a href="/dashboard" class="nav-link">Dashboard</a>
-      <a href="/analyze" class="nav-link">Analyze</a>
-      <a href="/history" class="nav-link">History</a>
-      {% if session.user_plan == 'free' %}
-      <a href="/upgrade" class="btn btn-gold">⭐ Upgrade</a>
+<header>
+  <nav class="navbar" aria-label="Main">
+    <a class="brand" href="/"><img src="/static/mark.svg" width="36" height="36" alt="">Resume<span>AI</span></a>
+    <div class="links">
+      <a href="/" {% if request.url.path in ['/','/analyze'] %}aria-current="page"{% endif %}>Analyzer</a>
+      {% if session.user_id %}
+        <a href="/dashboard" {% if request.url.path == '/dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
+        <a href="/history" {% if request.url.path == '/history' %}aria-current="page"{% endif %}>History</a>
+      {% else %}
+        <button type="button" onclick="document.getElementById('guide').showModal()">How it works</button>
+        <a href="/example" {% if example %}aria-current="page"{% endif %}>Sample report</a>
       {% endif %}
-      <a href="/logout" class="btn btn-outline">Logout</a>
-    {% else %}
-      <a href="/pricing" class="nav-link">Pricing</a>
-      <a href="/contact" class="nav-link">Contact</a>
-      <a href="/login" class="nav-link">Login</a>
-      <a href="/register" class="btn btn-primary">Get Started Free</a>
-    {% endif %}
-  </div>
-</nav>
-<main>{% block content %}{% endblock %}</main>
-<footer class="footer">
-  <div class="footer-inner">
-    <div class="footer-brand">🧠 Resume<span class="accent">AI</span> Pro</div>
-    <div class="footer-links">
-      <a href="/pricing">Pricing</a>
-      <a href="/contact">Contact</a>
     </div>
-    <p class="footer-copy">© 2026 ResumeAI Pro · Built with Python, Flask & Groq AI</p>
-  </div>
-</footer>
+    <div class="account">
+      {% if session.is_admin or session.user_id %}
+        {% if session.is_admin %}<a href="/admin">Admin</a>
+        {% elif session.user_plan == 'free' %}<a href="/upgrade">Upgrade</a>{% endif %}
+        <a class="btn btn-outline" href="/logout">Log out</a>
+      {% else %}
+        <a href="/login">Log in</a>
+        <a class="btn btn-primary" href="/register">Sign up free</a>
+      {% endif %}
+    </div>
+  </nav>
+</header>
+<main>{% block content %}{% endblock %}</main>
+<footer><span>© 2026 ResumeAI</span><a href="/pricing">Pricing</a><a href="/contact">Contact</a><a href="/admin">Admin</a></footer>
+<dialog id="guide" aria-labelledby="help-title">
+  <form method="dialog"><button aria-label="Close">{{ icon('close') }}</button></form>
+  <h2 id="help-title">How it works</h2>
+  <ol>
+    <li>Upload a text-based PDF, DOCX or TXT resume, or paste the text.</li>
+    <li>Paste the responsibilities and requirements for one job.</li>
+    <li>Check the skills the two documents share, see what’s missing and use the suggestions to revise your resume.</li>
+  </ol>
+  <p>Log in to analyze your resume. Every completed report is saved to your history. Free accounts include three reports per day.</p>
+  <a href="/example">See a sample report →</a>
+</dialog>
 </body>
 </html>

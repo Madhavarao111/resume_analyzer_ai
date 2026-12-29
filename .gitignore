@@ -4,3 +4,8 @@ uploads/
 .env
 venv/
 *.zip
+build-windows/
+.vercel/
+.env.*
+!.env.example
+*.db-*

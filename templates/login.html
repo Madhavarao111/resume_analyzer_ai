@@ -3,12 +3,16 @@
 {% block content %}
 <div class="auth-wrap">
   <div class="auth-card">
-    <div class="auth-top"><div class="auth-logo">🧠</div><h1>Welcome Back</h1><p>Login to your account</p></div>
+    <div class="auth-top">
+      <img src="/static/mark.svg" width="48" height="48" alt="">
+      <h1>Welcome back</h1>
+      <p>Log in to analyze your resume and see your saved reports.</p>
+    </div>
     {% if error %}<div class="alert alert-error">⚠ {{ error }}</div>{% endif %}
     <form method="POST" action="/login" class="auth-form">
-      <div class="form-group"><label>Email</label><input type="email" name="email" placeholder="your@email.com" required/></div>
-      <div class="form-group"><label>Password</label><input type="password" name="password" placeholder="Your password" required/></div>
-      <button type="submit" class="btn btn-primary btn-full">Login →</button>
+      <div class="form-group"><label for="email">Email</label><input type="email" name="email" id="email" placeholder="your@email.com" autocomplete="username" required/></div>
+      <div class="form-group"><label for="password">Password</label><input type="password" name="password" id="password" placeholder="Your password" autocomplete="current-password" required/></div>
+      <button type="submit" class="btn btn-primary btn-full">Log in {{ icon('arrow', 17) }}</button>
     </form>
     <p class="auth-switch">No account? <a href="/register">Sign up free</a></p>
   </div>

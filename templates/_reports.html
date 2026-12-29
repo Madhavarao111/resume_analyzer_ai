@@ -1,0 +1,8 @@
+{% for report in analyses %}
+  <a href="/result/{{ report.id }}" class="panel row saved">
+    <div><h3>{{ report.filename }}</h3><p>{{ report.created_at[:16] }} UTC · {{ (report.summary or '')|truncate(105) }}</p></div>
+    <strong>{{ report.overall_score }}/100</strong>
+  </a>
+{% else %}
+  <div class="panel empty"><h2>No saved reports yet</h2><p>Compare your resume with a job description to get started.</p><a href="/analyze" class="btn btn-primary">Analyze resume</a></div>
+{% endfor %}

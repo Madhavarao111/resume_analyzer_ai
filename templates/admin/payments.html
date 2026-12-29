@@ -1,0 +1,22 @@
+{% extends "admin/base.html" %}
+{% block title %}Payments · ResumeAI Admin{% endblock %}
+{% block content %}
+<div class="admin-header"><h1>Payments</h1><p>{{ orders|length }} orders · All times in UTC</p></div>
+<div class="admin-card">
+  <table class="admin-table">
+    <thead><tr><th>Account</th><th>Order</th><th>Payment</th><th>Amount</th><th>Status</th><th>Created</th></tr></thead>
+    <tbody>
+      {% for order in orders %}
+        <tr>
+          <td>{{ order.email }}</td>
+          <td>{{ order.order_id }}</td>
+          <td>{{ order.payment_id or '—' }}</td>
+          <td>{{ order.currency }} {{ '%.2f'|format(order.amount/100) }}</td>
+          <td><span class="tag {{ '' if order.status == 'paid' else 'missing' }}">{{ order.status|title }}</span></td>
+          <td>{{ order.created_at[:16] }}</td>
+        </tr>
+      {% else %}<tr><td colspan="6">No payment orders yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

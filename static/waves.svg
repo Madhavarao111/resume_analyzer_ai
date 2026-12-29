@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 510" preserveAspectRatio="none">
+<defs>
+  <radialGradient id="light"><stop stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <linearGradient id="fade"><stop stop-color="#4585ff" stop-opacity=".23"/><stop offset=".34" stop-color="#4585ff" stop-opacity="0"/><stop offset=".66" stop-color="#8259fd" stop-opacity="0"/><stop offset="1" stop-color="#8259fd" stop-opacity=".21"/></linearGradient>
+  <g id="pair">
+    <path d="M-10 148C173 151 127 298 525 210M930 265C1254 141 1230 79 1458 144"/>
+    <path d="M-10 157C170 154 139 300 525 210M930 265C1254 155 1240 88 1458 151"/>
+    <path d="M-10 166C167 157 151 302 525 210M930 265C1254 169 1250 97 1458 158"/>
+    <path d="M-10 175C164 160 163 304 525 210M930 265C1254 183 1260 106 1458 165"/>
+  </g>
+</defs>
+<ellipse cx="720" cy="120" rx="740" ry="480" fill="url(#light)"/>
+<g stroke="url(#fade)" fill="none" stroke-width="1">
+  <use href="#pair"/>
+  <use href="#pair" transform="translate(0 45) scale(1 .94)"/>
+  <use href="#pair" transform="translate(0 90) scale(1 .88)"/>
+  <use href="#pair" transform="translate(0 135) scale(1 .82)"/>
+  <use href="#pair" transform="translate(0 180) scale(1 .76)"/>
+  <use href="#pair" transform="translate(0 225) scale(1 .70)"/>
+</g></svg>

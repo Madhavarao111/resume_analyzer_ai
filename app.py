@@ -1,581 +1,243 @@
-from flask import Flask, render_template, request, session, redirect, url_for, jsonify
-import sqlite3, os, json, re, traceback, hmac, hashlib
+"""FastAPI entry point. HTML pages and the JSON API share the same analyzer."""
+
+import logging
+import os
+import secrets
+from contextlib import asynccontextmanager
+
+import httpx
+import uvicorn
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
+from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
-from werkzeug.security import generate_password_hash, check_password_hash
-from groq import Groq
-from datetime import datetime, date
-from functools import wraps
 
-app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "resumeai_pro_secret_2024")
-UPLOAD_FOLDER = "uploads"
-ALLOWED_EXTENSIONS = {"pdf", "docx", "txt"}
-app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+import database as db
+import gemini
+import admin
+from analyzer import analyze_resume
+import payments
+from uploads import read_resume
+from views import remember_page, redirect, render, require_user
 
-API_KEY = os.environ.get("GROQ_API_KEY", "")
-client = Groq(api_key=API_KEY)
+@asynccontextmanager
+async def lifespan(app):
+    if os.getenv("VERCEL") and not os.getenv("SECRET_KEY"):
+        raise RuntimeError("Configure SECRET_KEY in Vercel.")
+    db.initialize()
+    yield
 
-FREE_DAILY_LIMIT = 3
-ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@resumeai.com")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin123")
-RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
-RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
-PLAN_AMOUNT = 9900
 
-# ── DATABASE ──────────────────────────────────────────────────────
-def get_db():
-    db = sqlite3.connect("resumeai_pro.db")
-    db.row_factory = sqlite3.Row
-    return db
+app = FastAPI(title="ResumeAI", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=db.ROOT / "static"), name="static")
+app.include_router(admin.router)
+app.include_router(payments.router)
 
-def init_db():
-    db = get_db()
-    db.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            email TEXT UNIQUE NOT NULL,
-            password TEXT NOT NULL,
-            plan TEXT DEFAULT 'free',
-            is_active INTEGER DEFAULT 1,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS analyses (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            filename TEXT,
-            overall_score INTEGER,
-            ats_score INTEGER,
-            skills_score INTEGER,
-            experience_score INTEGER,
-            content_score INTEGER,
-            skills_found TEXT,
-            skills_missing TEXT,
-            strengths TEXT,
-            improvements TEXT,
-            quick_wins TEXT,
-            keywords TEXT,
-            summary TEXT,
-            job_fit_reason TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (user_id) REFERENCES users(id)
-        );
-        CREATE TABLE IF NOT EXISTS contact_messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT, email TEXT, message TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-    """)
-    db.commit()
-    db.close()
 
-init_db()
-
-# ── DECORATORS ────────────────────────────────────────────────────
-def login_required(f):
-    @wraps(f)
-    def decorated(*args, **kwargs):
-        if "user_id" not in session:
-            return redirect(url_for("login"))
-        return f(*args, **kwargs)
-    return decorated
-
-def admin_required(f):
-    @wraps(f)
-    def decorated(*args, **kwargs):
-        if not session.get("is_admin"):
-            return redirect(url_for("index"))
-        return f(*args, **kwargs)
-    return decorated
-
-# ── HELPERS ───────────────────────────────────────────────────────
-def allowed_file(f):
-    return "." in f and f.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
-
-def extract_text(filepath):
-    ext = filepath.rsplit(".", 1)[1].lower()
-    if ext == "txt":
-        with open(filepath, "r", errors="ignore") as f:
-            return f.read()
-    if ext == "pdf":
-        try:
-            import pdfplumber
-            with pdfplumber.open(filepath) as pdf:
-                return "\n".join(p.extract_text() or "" for p in pdf.pages)
-        except: return ""
-    if ext == "docx":
-        try:
-            from docx import Document
-            return "\n".join(p.text for p in Document(filepath).paragraphs)
-        except: return ""
-    return ""
-
-def get_today_count(user_id):
-    db = get_db()
-    today = date.today().isoformat()
-    count = db.execute(
-        "SELECT COUNT(*) as c FROM analyses WHERE user_id=? AND DATE(created_at)=?",
-        (user_id, today)
-    ).fetchone()["c"]
-    db.close()
-    return count
-
-def analyze_with_ai(resume_text, job_description):
-    prompt = f"""You are a world-class resume coach, ATS expert, and senior technical recruiter with 15+ years of experience at top companies like Google, Amazon, and Microsoft. Analyze the resume against the job description with extreme precision.
-
-RESUME:
-{resume_text[:4000]}
-
-JOB DESCRIPTION:
-{job_description[:2500]}
-
-SCORING RULES (be strict and honest):
-- overall_score: Weighted average — ATS(25%) + Skills(30%) + Experience(25%) + Content(20%)
-- ats_score: keyword density, formatting, section headers
-- skills_score: % of required skills present
-- experience_score: years, domain match
-- content_score: quantified achievements, action verbs, no filler
-
-Return ONLY raw JSON, no markdown, no code fences, start directly with {{:
-{{
-  "overall_score": 68,
-  "ats_score": 60,
-  "skills_score": 72,
-  "experience_score": 70,
-  "content_score": 65,
-  "skills_found": ["Python", "Flask", "SQL"],
-  "skills_missing": ["Docker", "AWS", "React"],
-  "strengths": ["Strong technical background", "Good project experience", "Clear education section", "Relevant tech stack", "Well structured resume"],
-  "improvements": [
-    {{"title": "Add missing ATS keywords", "category": "KEYWORDS", "description": "Add Docker, AWS, React — these appear in JD and ATS will filter without them.", "priority": "high"}},
-    {{"title": "Quantify every achievement", "category": "IMPACT", "description": "Replace vague statements with metrics: Improved API speed by 40%.", "priority": "high"}},
-    {{"title": "Add professional summary", "category": "SUMMARY", "description": "Missing 3-4 line summary at top. First thing recruiters read.", "priority": "high"}},
-    {{"title": "Replace weak action verbs", "category": "BREVITY", "description": "Replace worked on, helped with: Built, Engineered, Deployed, Optimized.", "priority": "medium"}},
-    {{"title": "Fix inconsistent dates", "category": "STYLE", "description": "Use consistent format: Jan 2023 - Dec 2023 throughout.", "priority": "medium"}},
-    {{"title": "Add GitHub/portfolio links", "category": "FORMAT", "description": "Add clickable GitHub profile at top. Recruiters always check.", "priority": "medium"}},
-    {{"title": "Tailor experience to JD", "category": "EXPERIENCE", "description": "Reorder bullets so most relevant experience appears first.", "priority": "high"}},
-    {{"title": "Remove filler phrases", "category": "BREVITY", "description": "Remove team player, good communication — cliches that waste space.", "priority": "low"}}
-  ],
-  "quick_wins": [
-    "Add Docker and AWS to skills section right now",
-    "Write a 3-line professional summary and add to top",
-    "Change responsible for building to Built in every bullet",
-    "Add your GitHub link next to your email",
-    "Make all dates consistent: Month YYYY format"
-  ],
-  "keywords": ["Docker", "AWS", "TypeScript", "CI/CD", "Microservices", "REST API", "Agile", "Unit Testing"],
-  "job_fit_reason": "Strong Python foundation but missing cloud skills listed as required. Upskilling in Docker and AWS would make this very competitive.",
-  "summary": "Your resume shows solid technical skills but critically misses several required keywords that ATS systems filter on. Adding a professional summary, quantifying achievements, and including missing keywords could push your score from 68 to 85+."
-}}
-Replace ALL values with real analysis of the actual resume and job description provided."""
-
-    response = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
-        messages=[{"role": "user", "content": prompt}],
-        max_tokens=2500,
-        temperature=0.3
-    )
-    raw = response.choices[0].message.content.strip()
-    raw = re.sub(r"```json\s*", "", raw)
-    raw = re.sub(r"```\s*", "", raw)
-    raw = raw.strip()
-    start = raw.find("{")
-    end = raw.rfind("}") + 1
-    if start != -1 and end > start:
-        raw = raw[start:end]
-    return json.loads(raw)
-
-def score_color(score):
-    if score >= 80: return "green"
-    if score >= 60: return "orange"
-    return "red"
-
-def score_label(score):
-    if score >= 85: return "Excellent"
-    if score >= 70: return "Good"
-    if score >= 50: return "Average"
-    return "Needs Work"
-
-app.jinja_env.globals.update(score_color=score_color, score_label=score_label)
-
-# ── PUBLIC ROUTES ─────────────────────────────────────────────────
-@app.route("/")
-def index():
-    return render_template("index.html")
-
-@app.route("/pricing")
-def pricing():
-    return render_template("pricing.html")
-
-@app.route("/contact", methods=["GET", "POST"])
-def contact():
-    success = False
+@app.middleware("http")
+async def check_request(request: Request, call_next):
     if request.method == "POST":
-        name = request.form.get("name","").strip()
-        email = request.form.get("email","").strip()
-        message = request.form.get("message","").strip()
-        if name and email and message:
-            db = get_db()
-            db.execute("INSERT INTO contact_messages (name,email,message) VALUES (?,?,?)", (name,email,message))
-            db.commit()
-            db.close()
-            success = True
-    return render_template("contact.html", success=success)
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            return JSONResponse({"detail": "Cross-site submission blocked."}, 403)
+        # Reject anonymous uploads before FastAPI parses the multipart body.
+        if request.url.path in {"/analyze", "/api/analyze"} and not request.session.get("user_id"):
+            if request.url.path == "/api/analyze":
+                return JSONResponse({"detail": "Please log in."}, 401)
+            remember_page(request)
+            return redirect("/login")
+        length = request.headers.get("content-length", "")
+        if not length.isdigit() or len(length) > 9 or int(length) > 6 * 1024 * 1024:
+            message = "Request too large. Choose one file up to 5 MB."
+            if request.url.path == "/analyze":
+                return render(request, "analyze.html", 413, error=message, ai=bool(gemini.API_KEY))
+            return JSONResponse({"detail": message}, 413)
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
-@app.route("/register", methods=["GET", "POST"])
-def register():
-    error = None
-    if request.method == "POST":
-        name = request.form.get("name","").strip()
-        email = request.form.get("email","").strip()
-        password = request.form.get("password","").strip()
-        if not name or not email or not password:
-            error = "All fields are required."
-        elif len(password) < 6:
-            error = "Password must be at least 6 characters."
-        else:
-            db = get_db()
-            try:
-                db.execute("INSERT INTO users (name,email,password) VALUES (?,?,?)",
-                           (name, email, generate_password_hash(password)))
-                db.commit()
-                user = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-                session["user_id"] = user["id"]
-                session["user_name"] = user["name"]
-                session["user_plan"] = user["plan"]
-                return redirect(url_for("dashboard"))
-            except sqlite3.IntegrityError:
-                error = "Email already registered."
-            finally:
-                db.close()
-    return render_template("register.html", error=error)
 
-@app.route("/login", methods=["GET", "POST"])
-def login():
-    error = None
-    if request.method == "POST":
-        email = request.form.get("email","").strip()
-        password = request.form.get("password","").strip()
-        if email == ADMIN_EMAIL and password == ADMIN_PASSWORD:
-            session["is_admin"] = True
-            session["user_name"] = "Admin"
-            return redirect(url_for("admin_dashboard"))
-        db = get_db()
-        user = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-        db.close()
-        if user and check_password_hash(user["password"], password):
-            if not user["is_active"]:
-                error = "Your account has been deactivated. Contact support."
-            else:
-                session["user_id"] = user["id"]
-                session["user_name"] = user["name"]
-                session["user_plan"] = user["plan"]
-                return redirect(url_for("dashboard"))
-        else:
-            error = "Invalid email or password."
-    return render_template("login.html", error=error)
+app.add_middleware(
+    SessionMiddleware, secret_key=os.getenv("SECRET_KEY") or secrets.token_hex(32),
+    session_cookie="resume_session", max_age=None,
+    https_only=bool(os.getenv("VERCEL")) or os.getenv("COOKIE_SECURE", "").lower() == "true",
+)
 
-@app.route("/logout")
-def logout():
-    session.clear()
-    return redirect(url_for("index"))
 
-# ── USER ROUTES ───────────────────────────────────────────────────
-@app.route("/dashboard")
-@login_required
-def dashboard():
-    db = get_db()
-    analyses = db.execute(
-        "SELECT * FROM analyses WHERE user_id=? ORDER BY created_at DESC LIMIT 5",
-        (session["user_id"],)
-    ).fetchall()
-    total = db.execute("SELECT COUNT(*) as c FROM analyses WHERE user_id=?", (session["user_id"],)).fetchone()["c"]
-    avg = db.execute("SELECT AVG(overall_score) as a FROM analyses WHERE user_id=?", (session["user_id"],)).fetchone()["a"]
-    best = db.execute("SELECT MAX(overall_score) as b FROM analyses WHERE user_id=?", (session["user_id"],)).fetchone()["b"]
-    db.close()
-    today_count = get_today_count(session["user_id"])
-    recent = [{"id": a["id"], "filename": a["filename"],
-               "overall_score": a["overall_score"], "created_at": a["created_at"],
-               "summary": a["summary"]} for a in analyses]
-    return render_template("dashboard.html",
-        user_name=session["user_name"],
-        user_plan=session.get("user_plan","free"),
-        recent=recent, total=total,
-        avg=round(avg) if avg else 0,
-        best=best or 0,
-        today_count=today_count,
-        free_limit=FREE_DAILY_LIMIT)
-
-@app.route("/analyze", methods=["GET", "POST"])
-@login_required
-def analyze():
-    error = None
-    if session.get("user_plan","free") == "free":
-        today_count = get_today_count(session["user_id"])
-        if today_count >= FREE_DAILY_LIMIT:
-            return render_template("analyze.html", error=None, limit_reached=True,
-                                   free_limit=FREE_DAILY_LIMIT)
-    if request.method == "POST":
-        job_desc = request.form.get("job_description","").strip()
-        resume_text = request.form.get("resume_text","").strip()
-        filename = "pasted_text"
-        if "resume_file" in request.files:
-            f = request.files["resume_file"]
-            if f and f.filename and allowed_file(f.filename):
-                filename = secure_filename(f.filename)
-                path = os.path.join(app.config["UPLOAD_FOLDER"], filename)
-                f.save(path)
-                extracted = extract_text(path)
-                if extracted.strip():
-                    resume_text = extracted
-        if not resume_text:
-            error = "Please upload a resume or paste resume text."
-        elif not job_desc:
-            error = "Please provide a job description."
-        else:
-            try:
-                data = analyze_with_ai(resume_text, job_desc)
-                db = get_db()
-                cur = db.execute("""
-                    INSERT INTO analyses
-                    (user_id, filename, overall_score, ats_score, skills_score,
-                     experience_score, content_score, skills_found, skills_missing,
-                     strengths, improvements, quick_wins, keywords, summary, job_fit_reason)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """, (
-                    session["user_id"], filename,
-                    data.get("overall_score",0), data.get("ats_score",0),
-                    data.get("skills_score",0), data.get("experience_score",0),
-                    data.get("content_score",0),
-                    json.dumps(data.get("skills_found",[])),
-                    json.dumps(data.get("skills_missing",[])),
-                    json.dumps(data.get("strengths",[])),
-                    json.dumps(data.get("improvements",[])),
-                    json.dumps(data.get("quick_wins",[])),
-                    json.dumps(data.get("keywords",[])),
-                    data.get("summary",""),
-                    data.get("job_fit_reason","")
-                ))
-                db.commit()
-                analysis_id = cur.lastrowid
-                db.close()
-                return redirect(url_for("result", analysis_id=analysis_id))
-            except json.JSONDecodeError:
-                error = "AI response error. Please try again."
-            except Exception as e:
-                print(traceback.format_exc())
-                error = f"Error: {str(e)}"
-    return render_template("analyze.html", error=error, limit_reached=False,
-                           free_limit=FREE_DAILY_LIMIT)
-
-@app.route("/result/<int:analysis_id>")
-@login_required
-def result(analysis_id):
-    db = get_db()
-    a = db.execute("SELECT * FROM analyses WHERE id=? AND user_id=?",
-                   (analysis_id, session["user_id"])).fetchone()
-    db.close()
-    if not a:
-        return redirect(url_for("dashboard"))
-    data = {
-        "id": a["id"], "filename": a["filename"],
-        "overall_score": a["overall_score"], "ats_score": a["ats_score"],
-        "skills_score": a["skills_score"], "experience_score": a["experience_score"],
-        "content_score": a["content_score"], "summary": a["summary"],
-        "job_fit_reason": a["job_fit_reason"] if a["job_fit_reason"] else "",
-        "created_at": a["created_at"],
-        "skills_found": json.loads(a["skills_found"] or "[]"),
-        "skills_missing": json.loads(a["skills_missing"] or "[]"),
-        "strengths": json.loads(a["strengths"] or "[]"),
-        "improvements": json.loads(a["improvements"] or "[]"),
-        "quick_wins": json.loads(a["quick_wins"] or "[]"),
-        "keywords": json.loads(a["keywords"] or "[]"),
+@app.get("/api/health")
+def health():
+    db.one("SELECT 1 FROM users LIMIT 1")
+    return {
+        "status": "ok",
+        "ai_configured": bool(gemini.API_KEY),
+        "payment_configured": bool(payments.KEY_ID and payments.SECRET),
+        "webhook_configured": bool(payments.WEBHOOK_SECRET),
     }
-    return render_template("result.html", data=data, user_name=session["user_name"],
-                           user_plan=session.get("user_plan","free"))
 
-@app.route("/history")
-@login_required
-def history():
-    db = get_db()
-    analyses = db.execute(
-        "SELECT * FROM analyses WHERE user_id=? ORDER BY created_at DESC",
-        (session["user_id"],)
-    ).fetchall()
-    db.close()
-    rows = [{"id": a["id"], "filename": a["filename"],
-             "overall_score": a["overall_score"], "created_at": a["created_at"],
-             "summary": a["summary"]} for a in analyses]
-    return render_template("history.html", analyses=rows, user_name=session["user_name"],
-                           user_plan=session.get("user_plan","free"))
 
-# ── PAYMENT ROUTES ────────────────────────────────────────────────
-@app.route("/upgrade")
-@login_required
-def upgrade():
-    if session.get("user_plan") == "pro":
-        return redirect(url_for("dashboard"))
-    db = get_db()
-    user = db.execute("SELECT * FROM users WHERE id=?", (session["user_id"],)).fetchone()
-    db.close()
-    return render_template("payment.html",
-        user_name=session["user_name"],
-        user_email=user["email"],
-        razorpay_key=RAZORPAY_KEY_ID)
+@app.get("/example", include_in_schema=False)
+def example(request: Request):
+    resume = "Skills: Python, SQL, Flask\nProjects 2025\nBuilt a reporting service for 300 users."
+    job = "Backend developer with Python, Flask, SQL, Docker and AWS."
+    data = analyze_resume(resume, job)
+    data["filename"] = "Backend developer"
+    return render(request, "result.html", data=data, example=True, resume=resume, job=job)
 
-@app.route("/create-order", methods=["POST"])
-@login_required
-def create_order():
+
+def at_limit(user):
+    with db.connect() as conn:
+        return user["plan"] != "pro" and db.today_count(conn, user["id"]) >= db.FREE_DAILY_LIMIT
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/analyze", include_in_schema=False)
+def analyzer_page(request: Request, user=Depends(require_user)):
+    return render(request, "analyze.html", ai=bool(gemini.API_KEY), free_limit=db.FREE_DAILY_LIMIT,
+                  limit_reached=at_limit(user))
+
+
+@app.post("/api/analyze")
+@app.post("/analyze", include_in_schema=False)
+def analyze(request: Request, job_description: str = Form(""), resume_text: str = Form(""),
+            resume_file: UploadFile | None = File(None), coach: bool = Form(False),
+            user=Depends(require_user)):
+    """Sign in first. Each successful analysis saves a report to your account."""
+    api = request.url.path.startswith("/api/")
+    if at_limit(user):
+        if api:
+            raise HTTPException(429, "Report limit reached.")
+        return analyzer_page(request, user)
+
+    job = job_description.strip()
+    pasted = resume_text.strip()
     try:
-        import requests as req
-        from requests.auth import HTTPBasicAuth
-        response = req.post(
-            "https://api.razorpay.com/v1/orders",
-            json={
-                "amount": PLAN_AMOUNT,
-                "currency": "INR",
-                "payment_capture": 1
-            },
-            auth=HTTPBasicAuth(RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET)
-        )
-        order = response.json()
-        return jsonify({
-            "order_id": order["id"],
-            "amount": PLAN_AMOUNT,
-            "key": RAZORPAY_KEY_ID
-        })
-    except Exception as e:
-        print("Razorpay error:", traceback.format_exc())
-        return jsonify({"error": str(e)}), 500
+        if resume_file and pasted:
+            raise ValueError("Choose one resume source. Clear the pasted text or the file.")
+        if not job or len(job) > 15000:
+            raise ValueError("Enter a job description up to 15,000 characters.")
+        resume = read_resume(resume_file) if resume_file else pasted
+        if len(resume) > 60000 or len(resume.split()) < 5:
+            raise ValueError("Enter at least five words and at most 60,000 characters of resume text.")
+    except ValueError as exc:
+        if api:
+            raise HTTPException(400, str(exc)) from exc
+        return render(request, "analyze.html", 400, error=str(exc), ai=bool(gemini.API_KEY),
+                      resume_text=pasted[:60000], job_description=job[:15000])
 
-@app.route("/verify-payment", methods=["POST"])
-@login_required
-def verify_payment():
+    data = analyze_resume(resume, job)
+    data["filename"] = secure_filename(resume_file.filename) if resume_file else "Pasted resume"
+    if coach and not gemini.API_KEY:
+        data["summary"] += " Gemini is not configured. Your local checks are complete."
+    elif coach:
+        try:
+            data["quick_wins"] = [gemini.coaching(resume, job)]
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+            data["summary"] += " Gemini coaching was unavailable. Your local checks are complete."
+
     try:
-        data = request.get_json()
-        payment_id = data["razorpay_payment_id"]
-        order_id = data["razorpay_order_id"]
-        signature = data["razorpay_signature"]
+        report_id = db.save_report(user, data)
+    except db.DatabaseError:
+        logging.exception("Could not save report")
+        data["summary"] += " The report could not be saved. Print it to keep a copy."
+        if api:
+            return JSONResponse({"detail": "Report was not saved.", "report": data}, 503)
+        return render(request, "result.html", 503, data=data)
+    if report_id is None:
+        if api:
+            raise HTTPException(429, "Report limit reached.")
+        return redirect("/analyze")
+    return dict(data, id=report_id) if api else redirect(f"/result/{report_id}")
 
-        msg = f"{order_id}|{payment_id}"
-        expected = hmac.new(
-            RAZORPAY_KEY_SECRET.encode("utf-8"),
-            msg.encode("utf-8"),
-            hashlib.sha256
-        ).hexdigest()
 
-        if expected == signature:
-            db = get_db()
-            db.execute("UPDATE users SET plan='pro' WHERE id=?", (session["user_id"],))
-            db.commit()
-            db.close()
-            session["user_plan"] = "pro"
-            return jsonify({"success": True})
-        else:
-            return jsonify({"success": False, "error": "Invalid signature"})
-    except Exception as e:
-        print("Verify error:", traceback.format_exc())
-        return jsonify({"success": False, "error": str(e)})
+@app.get("/api/reports/{report_id}")
+@app.get("/result/{report_id}", include_in_schema=False)
+def report(request: Request, report_id: int, user=Depends(require_user)):
+    data = db.report(user["id"], report_id)
+    if request.url.path.startswith("/api/"):
+        if not data:
+            raise HTTPException(404, "Report not found.")
+        return data
+    return render(request, "result.html", data=data) if data else redirect("/dashboard")
 
-@app.route("/payment-success")
-@login_required
-def payment_success():
-    return render_template("payment_success.html", user_name=session["user_name"])
 
-# ── ADMIN ROUTES ──────────────────────────────────────────────────
-@app.route("/admin")
-@admin_required
-def admin_dashboard():
-    db = get_db()
-    total_users = db.execute("SELECT COUNT(*) as c FROM users").fetchone()["c"]
-    total_analyses = db.execute("SELECT COUNT(*) as c FROM analyses").fetchone()["c"]
-    pro_users = db.execute("SELECT COUNT(*) as c FROM users WHERE plan='pro'").fetchone()["c"]
-    today = date.today().isoformat()
-    today_analyses = db.execute("SELECT COUNT(*) as c FROM analyses WHERE DATE(created_at)=?", (today,)).fetchone()["c"]
-    avg_score = db.execute("SELECT AVG(overall_score) as a FROM analyses").fetchone()["a"]
-    recent_users = db.execute("SELECT * FROM users ORDER BY created_at DESC LIMIT 10").fetchall()
-    recent_analyses = db.execute("""
-        SELECT a.*, u.name as user_name, u.email
-        FROM analyses a JOIN users u ON a.user_id = u.id
-        ORDER BY a.created_at DESC LIMIT 10
-    """).fetchall()
-    score_dist = {"excellent": 0, "good": 0, "average": 0, "poor": 0}
-    all_scores = db.execute("SELECT overall_score FROM analyses").fetchall()
-    for s in all_scores:
-        sc = s["overall_score"]
-        if sc >= 85: score_dist["excellent"] += 1
-        elif sc >= 70: score_dist["good"] += 1
-        elif sc >= 50: score_dist["average"] += 1
-        else: score_dist["poor"] += 1
-    messages = db.execute("SELECT * FROM contact_messages ORDER BY created_at DESC LIMIT 5").fetchall()
-    db.close()
-    return render_template("admin/dashboard.html",
-        total_users=total_users, total_analyses=total_analyses,
-        pro_users=pro_users, today_analyses=today_analyses,
-        avg_score=round(avg_score) if avg_score else 0,
-        recent_users=recent_users, recent_analyses=recent_analyses,
-        score_dist=score_dist, messages=messages)
+@app.get("/api/reports")
+@app.get("/history", include_in_schema=False)
+def history(request: Request, user=Depends(require_user)):
+    reports = db.reports(user["id"])
+    if request.url.path == "/api/reports":
+        return reports
+    return render(request, "history.html", analyses=reports, purchases=db.purchases(user["id"]))
 
-@app.route("/admin/users")
-@admin_required
-def admin_users():
-    db = get_db()
-    users = db.execute("SELECT * FROM users ORDER BY created_at DESC").fetchall()
-    db.close()
-    return render_template("admin/users.html", users=users)
 
-@app.route("/admin/user/<int:user_id>/toggle", methods=["POST"])
-@admin_required
-def admin_toggle_user(user_id):
-    db = get_db()
-    user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
-    new_status = 0 if user["is_active"] else 1
-    db.execute("UPDATE users SET is_active=? WHERE id=?", (new_status, user_id))
-    db.commit()
-    db.close()
-    return redirect(url_for("admin_users"))
+@app.get("/dashboard", include_in_schema=False)
+def dashboard(request: Request, user=Depends(require_user)):
+    stats = db.one("""
+        SELECT COUNT(*) AS total, AVG(overall_score) AS avg, MAX(overall_score) AS best
+        FROM analyses WHERE user_id=?
+    """, (user["id"],))
+    with db.connect() as conn:
+        count = db.today_count(conn, user["id"])
+    return render(
+        request, "dashboard.html", user_name=user["name"], user_plan=user["plan"],
+        recent=db.reports(user["id"], 5), total=stats["total"], avg=round(stats["avg"] or 0),
+        best=stats["best"], today_count=count, free_limit=db.FREE_DAILY_LIMIT,
+    )
 
-@app.route("/admin/user/<int:user_id>/upgrade", methods=["POST"])
-@admin_required
-def admin_upgrade_user(user_id):
-    db = get_db()
-    user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
-    new_plan = "free" if user["plan"] == "pro" else "pro"
-    db.execute("UPDATE users SET plan=? WHERE id=?", (new_plan, user_id))
-    db.commit()
-    db.close()
-    return redirect(url_for("admin_users"))
 
-@app.route("/admin/user/<int:user_id>/delete", methods=["POST"])
-@admin_required
-def admin_delete_user(user_id):
-    db = get_db()
-    db.execute("DELETE FROM analyses WHERE user_id=?", (user_id,))
-    db.execute("DELETE FROM users WHERE id=?", (user_id,))
-    db.commit()
-    db.close()
-    return redirect(url_for("admin_users"))
+@app.get("/register", include_in_schema=False)
+@app.get("/login", include_in_schema=False)
+@app.get("/pricing", include_in_schema=False)
+@app.get("/contact", include_in_schema=False)
+def page(request: Request):
+    return render(request, request.url.path[1:] + ".html")
 
-@app.route("/admin/analyses")
-@admin_required
-def admin_analyses():
-    db = get_db()
-    analyses = db.execute("""
-        SELECT a.*, u.name as user_name, u.email
-        FROM analyses a JOIN users u ON a.user_id = u.id
-        ORDER BY a.created_at DESC
-    """).fetchall()
-    db.close()
-    return render_template("admin/analyses.html", analyses=analyses)
 
-@app.route("/admin/messages")
-@admin_required
-def admin_messages():
-    db = get_db()
-    messages = db.execute("SELECT * FROM contact_messages ORDER BY created_at DESC").fetchall()
-    db.close()
-    return render_template("admin/messages.html", messages=messages)
+@app.post("/contact", include_in_schema=False)
+def contact(request: Request, name: str = Form(), email: str = Form(), message: str = Form()):
+    with db.connect() as conn:
+        conn.execute("INSERT INTO contact_messages (name,email,message) VALUES (?,?,?)",
+                     (name.strip(), email.strip(), message.strip()))
+    return render(request, "contact.html", success=True)
+
+
+def sign_in(request, user_id, plan):
+    destination = request.session.get("after_login", "/dashboard")
+    request.session.clear()
+    request.session.update(user_id=user_id, user_plan=plan)
+    return redirect(destination)
+
+
+@app.post("/register", include_in_schema=False)
+def register(request: Request, name: str = Form(""), email: str = Form(""), password: str = Form("")):
+    name, email = name.strip(), email.strip()
+    if not name or "@" not in email or len(password.strip()) < 6:
+        return render(request, "register.html", error="Enter your name, email and a password of at least six characters.")
+    try:
+        with db.connect() as conn:
+            cursor = conn.execute("INSERT INTO users (name,email,password) VALUES (?,?,?) RETURNING id",
+                                  (name, email, generate_password_hash(password)))
+            return sign_in(request, cursor.fetchone()["id"], "free")
+    except db.IntegrityError:
+        return render(request, "register.html", error="Email already registered.")
+
+
+@app.post("/login")
+def login(request: Request, email: str = Form(""), password: str = Form("")):
+    """Start a signed browser session and return to the requested page."""
+    email = email.strip()
+    user = db.one("SELECT * FROM users WHERE email=?", (email,))
+    if user and user["is_active"] and check_password_hash(user["password"], password):
+        return sign_in(request, user["id"], user["plan"])
+    return render(request, "login.html", error="Invalid credentials or inactive account.")
+
+
+@app.get("/logout", include_in_schema=False)
+def logout(request: Request):
+    request.session.clear()
+    return redirect("/login")
+
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    uvicorn.run(app, host="127.0.0.1", port=5000)
