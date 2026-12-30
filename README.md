@@ -35,10 +35,10 @@ Run the tests with `.\venv\Scripts\python.exe -m unittest -v`. They use a tempor
 - [admin.py](admin.py) manages users and displays saved reports and messages.
 - [payments.py](payments.py) creates orders, verifies captured payments and processes signed notifications. [payment.js](static/payment.js) opens Razorpay Checkout and lets a customer retry verification.
 - [uploads.py](uploads.py) reads PDF, DOCX and UTF-8 TXT files up to 5 MB. PDFs must have selectable text and no more than 20 pages. The app keeps no permanent copy of the upload. The web server can use temporary files during processing.
-- [matching.py](matching.py) identifies keywords, priorities and evidence locations. [analyzer.py](analyzer.py) scores the checks and suggests edits. [gemini.py](gemini.py) handles optional coaching. Update [test_app.py](test_app.py) when adding roles.
+- [matching.py](matching.py) identifies keywords, priorities and evidence locations. [analyzer.py](analyzer.py) scores the checks and suggests edits. [gemini.py](gemini.py) requests job-specific coaching when configured. Update [test_app.py](test_app.py) when adding roles.
 - [templates](templates) contains the Jinja pages. [style.css](static/css/style.css) handles responsive layouts. [analyze.js](static/analyze.js) controls file drops, paste mode, the sample job and counters.
 
-Sign in to analyze a resume. The sample report is public. The History page lists your saved reports and confirmed payments. Free accounts can save three reports per UTC day. Pro accounts have no daily limit. Saved reports include the filename, scores, matched and missing skills, feedback and any requested coaching. Coaching may contain resume excerpts. Resume and job text are not stored as separate fields.
+Sign in to analyze a resume. The sample report is public. The History page lists your saved reports and confirmed payments. Free accounts can save three reports per UTC day. Pro accounts have no daily limit. Saved reports include the filename, scores, matched and missing skills, feedback and any Gemini suggestions. Coaching may contain resume excerpts. Resume and job text are not stored as separate fields.
 
 ### Admin access
 
@@ -59,7 +59,7 @@ Open [interactive FastAPI docs](http://127.0.0.1:5000/docs). The browser UI and 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /api/health` | Check SQL connectivity and whether provider credentials are present |
-| `POST /api/analyze` | Submit form fields `job_description` and either `resume_text` or `resume_file`. Use `coach=true` to request coaching when signed in and configured. |
+| `POST /api/analyze` | Submit `job_description` and either `resume_text` or `resume_file`. When configured, Gemini receives text automatically. The response includes suggestions in `quick_wins`. |
 | `GET /api/reports` | List your saved reports |
 | `GET /api/reports/{report_id}` | Open one of your reports |
 | `POST /create-order` | Create a Razorpay order for the signed-in account |
@@ -74,7 +74,7 @@ Edit the existing local `.env` file. For a new installation, copy [.env.example]
 | --- | --- |
 | `SECRET_KEY` | Use one stable, random value across restarts and workers in deployment. Without it, each process starts with a new session key. |
 | `RESUME_DATABASE` | SQLite file path. Defaults to `resumeai_pro.db` in the working directory. Use persistent storage in deployment. |
-| `GEMINI_API_KEY` | Enables opt-in coaching for signed-in users. Only when selected, up to 10,000 resume characters and 5,000 job characters go to Google Gemini. Results stay usable if the call fails. |
+| `GEMINI_API_KEY` | Enables automatic coaching for every valid signed-in analysis. Up to 10,000 resume characters and 5,000 job characters go to Google Gemini. The app tries to mask emails and phone numbers. Names and other sensitive details may remain. Leave unset for local scoring only. |
 | `GEMINI_MODEL` | Optional model override. Defaults to `gemini-3.1-flash-lite`. |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Configure administrator access. Admin login stays disabled without a password. |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Enable the existing ₹99 order flow. The code sets the account to Pro after verification. There is no recurring billing scheduler. |
@@ -83,7 +83,7 @@ Edit the existing local `.env` file. For a new installation, copy [.env.example]
 
 ### External services
 
-1. For optional coaching, configure a [Gemini API key](https://aistudio.google.com/api-keys). The server calls [generateContent](https://ai.google.dev/api/generate-content) and keeps the key out of the browser. Check the coaching box when submitting a signed-in report.
+1. Configure a [Gemini API key](https://aistudio.google.com/api-keys) and restart the server. The server calls [generateContent](https://ai.google.dev/api/generate-content) automatically and keeps the key out of the browser. The form explains the transfer before submission. If the call fails, the report still shows local checks. Opening a saved or sample report never calls Gemini.
 2. For checkout, use Razorpay **test** keys first. Configure automatic capture and open Upgrade from a free account. The server verifies the [Checkout signature](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/) and checks the [payment record](https://razorpay.com/docs/api/payments/fetch-with-id/) before granting access.
 3. For delayed payments, configure the `payment.captured` event at your public HTTPS URL ending in `/webhooks/razorpay` and set the matching [webhook secret](https://razorpay.com/docs/webhooks/validate-test/). Localhost is reachable only on your computer. Repeat deliveries for a paid order do not upgrade the account again.
 4. Use the Uvicorn [Procfile](Procfile) on a host with a persistent, writable SQLite volume. Use a stable session key, HTTPS, and test the full payment flow before accepting live payments.

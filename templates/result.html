@@ -54,6 +54,18 @@
       {% endfor %}
     </div>
   </section>
+  {% if data.quick_wins %}
+    <section class="panel">
+      <h2>{{ icon('spark') }} {{ 'AI coaching for this job' if current else 'Quick wins' }}</h2>
+      <div class="review-tips">
+      {% for tip in data.quick_wins %}
+        {% if tip is mapping %}<div><h3>{{ tip.title }}</h3><p>{{ tip.text }}</p></div>
+        {% else %}<p class="tip">{{ tip }}</p>{% endif %}
+      {% endfor %}
+      </div>
+      {% if upgraded %}<p>Google Gemini generated these suggestions. Verify every claim and replace bracketed details before using them.</p>{% endif %}
+    </section>
+  {% endif %}
   {% if data.review %}{% include "_keywords.html" %}{% endif %}
   <div class="columns">
     <div class="stack">
@@ -106,17 +118,6 @@
     {% endfor %}
     </div>
   </div>
-  {% if data.quick_wins %}
-    <section class="panel"><h2>{{ icon('spark') }} {{ 'AI coaching' if current else 'Quick wins' }}</h2>
-      <div class="review-tips">
-      {% for tip in data.quick_wins %}
-        {% if tip is mapping %}<div><h3>{{ tip.title }}</h3><p>{{ tip.text }}</p></div>
-        {% else %}<p class="tip">{{ tip }}</p>{% endif %}
-      {% endfor %}
-      </div>
-      {% if upgraded %}<p>Verify the suggested wording and figures before using them.</p>{% endif %}
-    </section>
-  {% endif %}
   {% if example %}
     <details class="panel"><summary>View the sample inputs</summary><h3>Resume</h3><p class="tip">{{ resume }}</p><h3>Job description</h3><p>{{ job }}</p></details>
   {% elif data.id %}

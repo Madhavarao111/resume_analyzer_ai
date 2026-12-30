@@ -55,9 +55,11 @@
         <input id="extra" name="extra_keywords" maxlength="500" value="{{ extra_keywords or '' }}" placeholder="e.g. Looker, ServiceNow, release planning">
       </details>
       {% if ai %}
-        <label class="opt-in"><input type="checkbox" name="coach"> Share resume and job text with Google Gemini for AI coaching</label>
+        <p class="ai-notice" id="ai-notice">{{ icon('spark', 18) }}
+          <span>When you select <strong>Analyze resume</strong>, we send resume and job description text to Google Gemini for tailored suggestions. Remove sensitive details before submitting.</span>
+        </p>
       {% endif %}
-      <button type="submit" class="btn btn-primary analyze">{{ icon('spark', 22) }} <span>Analyze resume</span> {{ icon('arrow', 21) }}</button>
+      <button type="submit" class="btn btn-primary analyze" {% if ai %}aria-describedby="ai-notice"{% endif %}>{{ icon('spark', 22) }} <span>Analyze resume</span> {{ icon('arrow', 21) }}</button>
       <p class="privacy">{{ icon('shield', 17) }}
         Your report is saved to your history. The original file is discarded.
       </p>

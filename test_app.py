@@ -224,13 +224,18 @@ trailer << /Root 1 0 R /Size 6 >>
         self.assertEqual(self.browser.get("/result/1", follow_redirects=False).headers["location"], "/dashboard")
         self.assertNotIn(b"Pasted resume", self.browser.get("/history").content)
 
-    def test_opt_in_and_ai_failure(self):
+    def test_automatic_coaching_and_ai_failure(self):
         self.account()
         with patch.object(gemini, "API_KEY", "fixture"), patch.object(gemini.httpx, "post") as send:
-            self.browser.post("/analyze", data=FORM)
+            page = self.browser.get("/analyze")
+            self.assertNotIn('name="coach"', page.text)
+            self.assertIn("Google Gemini", page.text)
+            self.assertEqual(self.browser.post("/analyze", data={"resume_text": RESUME}).status_code, 400)
+            self.browser.get("/example")
             send.assert_not_called()
             send.side_effect = httpx.ReadTimeout("Timeout")
-            response = self.browser.post("/analyze", data=dict(FORM, coach="on"))
+            response = self.browser.post("/analyze", data=FORM)
+            send.assert_called_once()
             self.assertIn(b"Gemini coaching was unavailable", response.content)
             self.assertIn(b"2 of 4 skills", response.content)
             send.side_effect = None
@@ -239,12 +244,23 @@ trailer << /Root 1 0 R /Size 6 >>
                 "content": {"parts": [{"thought": True, "text": "hidden-part"},
                                       {"text": '{"rewrite":"Try a concrete rewrite.","evidence":"Python","gap":"AWS"}'}]}
             }]}
-            response = self.browser.post("/analyze", data=dict(FORM, coach="on"))
+            response = self.browser.post("/analyze", data=FORM)
+            self.assertIn("AI coaching for this job", response.text)
+            self.assertIn("Suggested bullet", response.text)
             self.assertIn(b"Try a concrete rewrite.", response.content)
             self.assertNotIn(b"hidden-part", response.content)
             self.assertEqual(send.call_args.kwargs["headers"]["x-goog-api-key"], "fixture")
             self.assertIn("generateContent", send.call_args.args[0])
             self.assertNotIn("sam@example.org", str(send.call_args.kwargs["json"]))
+            message = send.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"]
+            self.assertEqual(json.loads(message)["job"], JOB)
+            self.assertIn("\n[email]\n", json.loads(message)["resume"])
+            result = self.browser.post("/api/analyze", data=FORM).json()
+            self.assertEqual(result["overall_score"], analyze_resume(RESUME, JOB)["overall_score"])
+            self.assertEqual(len(result["quick_wins"]), 3)
+            self.assertEqual(self.browser.post("/api/analyze", data=FORM).status_code, 429)
+            self.browser.get("/result/2")
+            self.assertEqual(send.call_count, 3)
         self.browser.get("/logout")
         self.assertEqual(self.browser.get("/api/reports/3").status_code, 401)
         self.browser.get("/history")
@@ -256,14 +272,28 @@ trailer << /Root 1 0 R /Size 6 >>
     def test_missing_gemini_or_blocked_response(self):
         self.account()
         with patch.object(gemini.httpx, "post") as send:
-            response = self.browser.post("/api/analyze", data=dict(FORM, coach="on"))
+            self.assertNotIn("ai-notice", self.browser.get("/analyze").text)
+            response = self.browser.post("/api/analyze", data=FORM)
             self.assertIn("not configured", response.json()["summary"])
             send.assert_not_called()
             with patch.object(gemini, "API_KEY", "fixture"):
                 send.return_value.json.return_value = {"candidates": []}
-                result = self.browser.post("/api/analyze", data=dict(FORM, coach="on")).json()
+                result = self.browser.post("/api/analyze", data=FORM).json()
                 self.assertIn("unavailable", result["summary"])
                 self.assertEqual(result["id"], 2)
+
+    def test_gemini_upload_and_contact_masking(self):
+        self.account()
+        with patch.object(gemini, "API_KEY", "fixture"), patch.object(gemini.httpx, "post") as send:
+            send.return_value.json.return_value = {"candidates": [{"finishReason": "STOP",
+                "content": {"parts": [{"text": "{}"}]}}]}
+            response = self.upload((RESUME + "\n+91 98765 43210").encode(), "test.txt")
+            send.assert_called_once()
+            payload = json.loads(send.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"])
+            self.assertTrue(payload["resume"].endswith("\n[phone]"))
+            self.assertNotIn("sam@example.org", payload["resume"])
+            self.assertIn("Gemini coaching was unavailable", response.text)
+            self.assertIn("2 of 4 skills", response.text)
 
     def test_legacy_report_and_admin_views(self):
         self.account()

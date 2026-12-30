@@ -1,4 +1,4 @@
-"""Transparent local scoring. Optional Gemini coaching never changes the score."""
+"""Transparent local scoring. Gemini coaching never changes the score."""
 
 import re
 

@@ -105,9 +105,9 @@ def analyzer_page(request: Request, user=Depends(require_user)):
 @app.post("/analyze", include_in_schema=False)
 def analyze(request: Request, job_description: str = Form(""), resume_text: str = Form(""),
             extra_keywords: str = Form(""),
-            resume_file: UploadFile | None = File(None), coach: bool = Form(False),
+            resume_file: UploadFile | None = File(None),
             user=Depends(require_user)):
-    """Sign in first. Each successful analysis saves a report to your account."""
+    """Save a report. When configured, Google Gemini receives resume and job text for suggestions."""
     api = request.url.path.startswith("/api/")
     if at_limit(user):
         if api:
@@ -134,13 +134,13 @@ def analyze(request: Request, job_description: str = Form(""), resume_text: str 
                       resume_text=pasted[:60000], job_description=job[:15000], extra_keywords=extra_keywords[:500])
 
     data["filename"] = secure_filename(resume_file.filename) if resume_file else "Pasted resume"
-    if coach and not gemini.API_KEY:
-        data["summary"] += " Gemini is not configured. Your local checks are complete."
-    elif coach:
+    if gemini.API_KEY:
         try:
             data["quick_wins"] = gemini.coaching(resume, job)
         except (httpx.HTTPError, ValueError, TypeError, AttributeError):
             data["summary"] += " Gemini coaching was unavailable. Your local checks are complete."
+    else:
+        data["summary"] += " Gemini is not configured. Your local checks are complete."
 
     try:
         report_id = db.save_report(user, data)
